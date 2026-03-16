@@ -78,6 +78,36 @@ RUN if [ -n "$OPENCLAW_INSTALL_BROWSER" ]; then \
       rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*; \
     fi
 
+# Optionally install OpenSCAD for 3D model generation.
+# Build with: docker build --build-arg OPENCLAW_INSTALL_OPENSCAD=1 ...
+# Adds ~150MB. Installs OpenSCAD AppImage (extracted), Mesa GL libs, and a
+# Python venv with numpy-stl + matplotlib for headless STL→PNG rendering.
+# No display server required — rendering is done via OpenSCAD CLI + matplotlib.
+ARG OPENCLAW_INSTALL_OPENSCAD=""
+RUN if [ -n "$OPENCLAW_INSTALL_OPENSCAD" ]; then \
+      mkdir -p /home/node/.openclaw/bin /home/node/.openclaw/lib/mesa && \
+      cd /home/node/.openclaw/bin && \
+      curl -fsSL "https://github.com/openscad/openscad/releases/download/openscad-2021.01/OpenSCAD-2021.01-x86_64.AppImage" \
+        -o OpenSCAD.AppImage && \
+      chmod +x OpenSCAD.AppImage && \
+      ./OpenSCAD.AppImage --appimage-extract && \
+      rm -f OpenSCAD.AppImage && \
+      cd /tmp && \
+      for pkg in \
+        "http://ftp.debian.org/debian/pool/main/libg/libglvnd/libgl1_1.6.0-1_amd64.deb" \
+        "http://ftp.debian.org/debian/pool/main/libg/libglvnd/libglx0_1.6.0-1_amd64.deb" \
+        "http://ftp.debian.org/debian/pool/main/libg/libglvnd/libglvnd0_1.6.0-1_amd64.deb" \
+        "http://ftp.debian.org/debian/pool/main/m/mesa/libglx-mesa0_22.3.6-1+deb12u1_amd64.deb"; do \
+        curl -fsSL "$pkg" -o "$(basename "$pkg")" && \
+        dpkg-deb -x "$(basename "$pkg")" /home/node/.openclaw/lib/mesa; \
+      done && \
+      rm -f /tmp/*.deb && \
+      python3 -m venv --without-pip /home/node/.openclaw/venv && \
+      curl -fsSL https://bootstrap.pypa.io/get-pip.py | /home/node/.openclaw/venv/bin/python3 && \
+      /home/node/.openclaw/venv/bin/pip install --no-cache-dir numpy-stl matplotlib && \
+      chown -R node:node /home/node/.openclaw/bin /home/node/.openclaw/lib /home/node/.openclaw/venv; \
+    fi
+
 # Optionally install Docker CLI for sandbox container management.
 # Build with: docker build --build-arg OPENCLAW_INSTALL_DOCKER_CLI=1 ...
 # Adds ~50MB. Only the CLI is installed — no Docker daemon.
