@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { SignInError } from "./auth.js";
 import type { Config } from "./config.js";
 import {
   ConsentRequiredError,
@@ -15,11 +16,20 @@ export interface KrogerApi {
   getProduct(upc: string): Promise<Product | null>;
   addToCart(items: CartItem[]): Promise<void>;
   consentStatus(): Promise<"ok" | "missing" | "consent_required">;
+  verifyConsent(): Promise<"ok" | "missing" | "consent_required">;
+}
+
+/** The parts of SignInFlow the HTTP layer uses. */
+export interface SignInApi {
+  start(): Promise<{ url: string; expiresAt: string }>;
+  complete(input: unknown): Promise<void>;
+  isPending(): Promise<boolean>;
 }
 
 export type AppDeps = {
-  cfg: Pick<Config, "locationId" | "caps">;
+  cfg: Pick<Config, "locationId" | "caps" | "redirectUri">;
   client: KrogerApi;
+  signIn: SignInApi;
   ledger: CartLedger;
   getStore?: () => StoreInfo | null;
 };
@@ -39,7 +49,7 @@ function intParam(raw: string | undefined, fallback: number, min: number, max: n
   return value;
 }
 
-export function createApp({ cfg, client, ledger, getStore }: AppDeps): Hono {
+export function createApp({ cfg, client, signIn, ledger, getStore }: AppDeps): Hono {
   const app = new Hono();
 
   // Products seen recently, so cart lines can carry a description and price.
@@ -66,6 +76,7 @@ export function createApp({ cfg, client, ledger, getStore }: AppDeps): Hono {
       ok: true,
       store: getStore?.() ?? { locationId: cfg.locationId },
       shopper: await client.consentStatus(),
+      signInPending: await signIn.isPending(),
       caps: {
         maxQtyPerLine: cfg.caps.maxQtyPerLine,
         maxLinesPerRequest: cfg.caps.maxLinesPerRequest,
@@ -143,10 +154,36 @@ export function createApp({ cfg, client, ledger, getStore }: AppDeps): Hono {
     return c.json({ ok: true });
   });
 
+  // Sign-in is relayed by the agent: it sends the link out and posts the redirected
+  // address back. The shopper never needs access to this machine.
+  app.post("/auth/start", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { replace?: unknown } | null;
+    // A working sign-in is only replaced on request, so a stray call cannot rebind the cart.
+    if (body?.replace !== true && (await client.verifyConsent()) === "ok") {
+      return c.json(
+        {
+          error: "already_signed_in",
+          message: "The Kroger sign-in is working. Send replace:true only to switch Kroger accounts.",
+        },
+        409,
+      );
+    }
+    const { url, expiresAt } = await signIn.start();
+    return c.json({ ok: true, url, expiresAt, redirectUri: cfg.redirectUri });
+  });
+
+  app.post("/auth/complete", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    await signIn.complete(body?.redirect ?? body?.url ?? body?.code);
+    return c.json({ ok: true, shopper: await client.consentStatus() });
+  });
+
   app.notFound((c) => c.json({ error: "not_found", message: "Unknown route" }, 404));
 
   app.onError((err, c) => {
-    if (err instanceof PolicyError) return c.json({ error: err.code, message: err.message }, 400);
+    if (err instanceof PolicyError || err instanceof SignInError) {
+      return c.json({ error: err.code, message: err.message }, 400);
+    }
     if (err instanceof ConsentRequiredError) {
       return c.json({ error: "consent_required", message: err.message }, 503);
     }

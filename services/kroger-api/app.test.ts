@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createApp, type KrogerApi } from "./app.js";
+import { createApp, type KrogerApi, type SignInApi } from "./app.js";
+import { SignInError } from "./auth.js";
 import type { Caps } from "./config.js";
 import { ConsentRequiredError, KrogerError, type CartItem, type Product } from "./kroger.js";
 import { CartLedger } from "./policy.js";
@@ -25,8 +26,17 @@ function product(upc: string, overrides: Partial<Product> = {}): Product {
   };
 }
 
-function setup(overrides: Partial<KrogerApi> = {}) {
+function setup(overrides: Partial<KrogerApi> = {}, signInOverrides: Partial<SignInApi> = {}) {
   const added: CartItem[][] = [];
+  const completed: unknown[] = [];
+  const signIn: SignInApi = {
+    start: async () => ({ url: "https://api.test/authorize?state=abc", expiresAt: "2030-01-01T00:00:00.000Z" }),
+    complete: async (input) => {
+      completed.push(input);
+    },
+    isPending: async () => false,
+    ...signInOverrides,
+  };
   const lookups: string[] = [];
   const client: KrogerApi = {
     searchProducts: async () => [product(MILK)],
@@ -38,11 +48,13 @@ function setup(overrides: Partial<KrogerApi> = {}) {
       added.push(items);
     },
     consentStatus: async () => "ok",
+    verifyConsent: async () => "ok",
     ...overrides,
   };
   const app = createApp({
-    cfg: { locationId: "01400999", caps },
+    cfg: { locationId: "01400999", caps, redirectUri: "http://localhost:8765/callback" },
     client,
+    signIn,
     ledger: new CartLedger(caps),
     getStore: () => ({ locationId: "01400999", name: "Kroger - Example Store", address: "1 Example St" }),
   });
@@ -52,7 +64,7 @@ function setup(overrides: Partial<KrogerApi> = {}) {
       headers: { "Content-Type": "application/json" },
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
-  return { app, post, added, lookups };
+  return { app, post, added, lookups, completed };
 }
 
 describe("GET /health", () => {
@@ -62,6 +74,7 @@ describe("GET /health", () => {
       ok: true,
       store: { locationId: "01400999", name: "Kroger - Example Store", address: "1 Example St" },
       shopper: "ok",
+      signInPending: false,
       caps: { maxQtyPerLine: 12, maxLinesPerRequest: 40, maxUnitsPerDay: 150 },
       unitsRemainingToday: 150,
     });
@@ -229,10 +242,81 @@ describe("POST /cart/add", () => {
   });
 });
 
+describe("POST /auth/start", () => {
+  it("returns the sign-in link when the shopper is not signed in", async () => {
+    for (const status of ["missing", "consent_required"] as const) {
+      const { post } = setup({ verifyConsent: async () => status });
+      const res = await post("/auth/start", {});
+      expect(res.status, status).toBe(200);
+      expect(await res.json()).toEqual({
+        ok: true,
+        url: "https://api.test/authorize?state=abc",
+        expiresAt: "2030-01-01T00:00:00.000Z",
+        redirectUri: "http://localhost:8765/callback",
+      });
+    }
+  });
+
+  it("refuses to replace a working sign-in unless asked to", async () => {
+    let started = 0;
+    const { post } = setup(
+      {},
+      {
+        start: async () => {
+          started += 1;
+          return { url: "u", expiresAt: "e" };
+        },
+      },
+    );
+    const refused = await post("/auth/start", {});
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toBe("already_signed_in");
+    expect((await post("/auth/start", "not json")).status).toBe(409);
+    expect(started).toBe(0);
+
+    expect((await post("/auth/start", { replace: true })).status).toBe(200);
+    expect(started).toBe(1);
+  });
+
+  it("reports an upstream failure instead of guessing the sign-in state", async () => {
+    const { post } = setup({
+      verifyConsent: async () => {
+        throw new KrogerError(503, "http_503", "down");
+      },
+    });
+    expect((await post("/auth/start", {})).status).toBe(502);
+  });
+});
+
+describe("POST /auth/complete", () => {
+  it("passes the pasted address through and reports the shopper state", async () => {
+    const { post, completed } = setup();
+    const res = await post("/auth/complete", { redirect: "http://localhost:8765/callback?code=abc&state=s" });
+    expect(await res.json()).toEqual({ ok: true, shopper: "ok" });
+    await post("/auth/complete", { url: "from-url-key" });
+    await post("/auth/complete", { code: "from-code-key" });
+    expect(completed).toEqual(["http://localhost:8765/callback?code=abc&state=s", "from-url-key", "from-code-key"]);
+  });
+
+  it("maps sign-in errors to 400 with their code", async () => {
+    const { post } = setup(
+      {},
+      {
+        complete: async () => {
+          throw new SignInError("code_rejected", "expired");
+        },
+      },
+    );
+    const res = await post("/auth/complete", { redirect: "x" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "code_rejected", message: "expired" });
+  });
+});
+
 describe("unknown routes", () => {
-  it("return a JSON 404 and expose no sign-in routes", async () => {
+  it("return a JSON 404 and expose no token or checkout routes", async () => {
     const { app } = setup();
-    for (const path of ["/auth", "/callback", "/token", "/cart/checkout"]) {
+    for (const path of ["/auth", "/callback", "/token", "/auth/token", "/cart/checkout"]) {
       expect((await app.request(path)).status, path).toBe(404);
     }
   });

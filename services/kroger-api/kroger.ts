@@ -132,6 +132,8 @@ export class KrogerClient {
   private unpersisted: StoredToken | null = null;
   /** The refresh token Kroger last rejected, so it is not sent again. */
   private rejectedRefreshToken: string | null = null;
+  /** The refresh token that belongs with the cached shopper access token. */
+  private currentRefreshToken: string | null = null;
 
   constructor(
     private readonly cfg: Pick<
@@ -207,7 +209,12 @@ export class KrogerClient {
 
   /** Shopper token: cart writes. Refresh tokens rotate on every use. */
   private async getCustomerToken(): Promise<string> {
-    if (this.fresh(this.customerToken)) return this.customerToken.value;
+    // A new sign-in (possibly a different Kroger account) replaces the stored token;
+    // the cached access token is only valid while the stored token is the one it came from.
+    const known = this.unpersisted ?? (await this.store.read());
+    if (this.fresh(this.customerToken) && known?.refreshToken === this.currentRefreshToken) {
+      return this.customerToken.value;
+    }
     // Single flight: two concurrent refreshes would spend the same one-time refresh token.
     this.refreshInFlight ??= (async () => {
       try {
@@ -235,6 +242,7 @@ export class KrogerClient {
             issuedAt: new Date(this.now()).toISOString(),
           });
         }
+        this.currentRefreshToken = response.refresh_token ?? stored.refreshToken;
         this.customerToken = this.cache(response);
         return this.customerToken.value;
       } finally {
@@ -261,7 +269,17 @@ export class KrogerClient {
     await this.getCustomerToken();
   }
 
-  /** Used by the one-off consent command to turn an authorization code into a stored token. */
+  /** Like consentStatus, but first proves the stored token still works by refreshing it. */
+  async verifyConsent(): Promise<"ok" | "missing" | "consent_required"> {
+    try {
+      await this.keepAlive();
+    } catch (err) {
+      if (!(err instanceof ConsentRequiredError)) throw err;
+    }
+    return this.consentStatus();
+  }
+
+  /** Completes a sign-in: turns an authorization code into a stored shopper token. */
   async exchangeCode(code: string, codeVerifier: string): Promise<void> {
     const response = await this.tokenRequest({
       grant_type: "authorization_code",
@@ -276,6 +294,11 @@ export class KrogerClient {
       refreshToken: response.refresh_token,
       issuedAt: new Date(this.now()).toISOString(),
     });
+    // Drop everything tied to the previous sign-in.
+    this.unpersisted = null;
+    this.rejectedRefreshToken = null;
+    this.currentRefreshToken = response.refresh_token;
+    this.customerToken = this.cache(response);
   }
 
   // --- API calls ----------------------------------------------------------

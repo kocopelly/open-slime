@@ -274,6 +274,62 @@ describe("KrogerClient consent and keepalive", () => {
     expect(JSON.stringify(store.token)).not.toContain("access");
   });
 
+  it("uses the access token from a completed sign-in and clears a prior rejection", async () => {
+    let reject = true;
+    const token = tokenEndpoint();
+    const { client, tokenCalls, calls } = setup((call) => {
+      if (!call.url.endsWith("/oauth2/token")) return new Response(null, { status: 204 });
+      const grant = new URLSearchParams(call.body ?? "").get("grant_type");
+      return reject && grant === "refresh_token" ? json({ error: "invalid_grant" }, 400) : token(call);
+    });
+    await expect(client.addToCart([{ upc: "0001111040101", quantity: 1 }])).rejects.toBeInstanceOf(
+      ConsentRequiredError,
+    );
+    expect(await client.consentStatus()).toBe("consent_required");
+
+    reject = false;
+    await client.exchangeCode("auth-code", "verifier");
+    expect(await client.consentStatus()).toBe("ok");
+    await client.addToCart([{ upc: "0001111040101", quantity: 1 }]);
+    // No extra refresh: the cart call used the token issued with the code.
+    expect(tokenCalls()).toHaveLength(2);
+    expect(calls.at(-1)?.auth).toBe("Bearer authorization_code-access-1");
+  });
+
+  it("drops the cached shopper token when another process stores a new sign-in", async () => {
+    const token = tokenEndpoint();
+    const { client, store, tokenCalls, calls } = setup((call) =>
+      call.url.endsWith("/oauth2/token") ? token(call) : new Response(null, { status: 204 }),
+    );
+    await client.addToCart([{ upc: "0001111040101", quantity: 1 }]);
+    await client.addToCart([{ upc: "0001111040101", quantity: 1 }]);
+    expect(tokenCalls()).toHaveLength(1);
+
+    // The host sign-in command wrote a token for a different Kroger account.
+    store.token = { refreshToken: "other-account", issuedAt: "now" };
+    await client.addToCart([{ upc: "0001111040101", quantity: 1 }]);
+    expect(tokenCalls()).toHaveLength(2);
+    expect(new URLSearchParams(tokenCalls()[1].body ?? "").get("refresh_token")).toBe("other-account");
+    expect(calls.at(-1)?.auth).toBe("Bearer refresh_token-access-2");
+  });
+
+  it("verifyConsent proves the token by refreshing it", async () => {
+    const token = tokenEndpoint();
+    const healthy = setup(token);
+    expect(await healthy.client.verifyConsent()).toBe("ok");
+    expect(healthy.tokenCalls()).toHaveLength(1);
+
+    const dead = setup(() => json({ error: "invalid_grant" }, 400));
+    expect(await dead.client.verifyConsent()).toBe("consent_required");
+
+    const never = setup(token, null);
+    expect(await never.client.verifyConsent()).toBe("missing");
+    expect(never.calls).toHaveLength(0);
+
+    const outage = setup(() => json({ error: "server_error" }, 503));
+    await expect(outage.client.verifyConsent()).rejects.toBeInstanceOf(KrogerError);
+  });
+
   it("keepAlive refreshes when authorized and does nothing otherwise", async () => {
     const token = tokenEndpoint();
     const authorized = setup(token);

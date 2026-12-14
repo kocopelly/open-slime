@@ -15,6 +15,8 @@ export type Config = {
   redirectUri: string;
   apiBase: string;
   tokenFile: string;
+  /** How long an issued sign-in link stays usable. */
+  signInTtlMs: number;
   port: number;
   caps: Caps;
 };
@@ -45,6 +47,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     redirectUri: env.KROGER_REDIRECT_URI?.trim() || "http://localhost:8765/callback",
     apiBase: (env.KROGER_API_BASE?.trim() || "https://api.kroger.com").replace(/\/+$/, ""),
     tokenFile: env.KROGER_TOKEN_FILE?.trim() || "/data/token.json",
+    signInTtlMs: positiveInt(env, "KROGER_SIGN_IN_TTL_HOURS", 24) * 60 * 60 * 1000,
     port: positiveInt(env, "KROGER_API_PORT", 3002),
     caps: {
       maxQtyPerLine: positiveInt(env, "KROGER_MAX_QTY_PER_LINE", 12),
