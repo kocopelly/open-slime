@@ -123,7 +123,7 @@
 - **Always track skill changes via PR** — when creating or editing a skill locally, open a PR to `kocopelly/open-slime` so the work is git-tracked and reviewable.
 - Skills developed locally (`~/.openclaw/skills/` or `workspace/skills/`) are working copies; the repo is the source of truth.
 - On merge + pull, local skills get updated from the repo.
-- Current custom skills: `email` (Proton Mail via email-api sidecar), `thesession` (TheSession.org Irish music API).
+- Current custom skills: `email` (Proton Mail via email-api sidecar), `thesession` (TheSession.org Irish music API), `kroger` (Kroger pickup cart via kroger-api sidecar).
 
 ## Shorthand Commands
 
