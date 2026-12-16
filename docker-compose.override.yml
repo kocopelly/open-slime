@@ -1,9 +1,25 @@
+# Bump these two together to upgrade OpenClaw. The first is the image Slime runs:
+# the published image plus the tools in services/gateway-image/Dockerfile.
+# After changing them run: docker compose build openclaw-gateway
+x-openclaw-image: &openclaw-image openclaw-slime:2026.12.13
+x-openclaw-base-image: &openclaw-base-image ghcr.io/openclaw/openclaw:2026.12.13
+
 services:
   anthropic-proxy:
     image: nginx:alpine
     env_file: .env.proxy
     volumes:
       - ./nginx/anthropic-proxy.conf.template:/etc/nginx/templates/default.conf.template:ro,z
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+  # Same key-replacement pattern for Brave search: this container holds the real key.
+  brave-proxy:
+    image: nginx:alpine
+    env_file: .env.brave
+    volumes:
+      - ./nginx/brave-proxy.conf.template:/etc/nginx/templates/default.conf.template:ro,z
     expose:
       - "8080"
     restart: unless-stopped
@@ -39,13 +55,28 @@ services:
     restart: unless-stopped
 
   openclaw-gateway:
+    image: *openclaw-image
+    build: !override
+      context: ./services/gateway-image
+      args:
+        OPENCLAW_BASE_IMAGE: *openclaw-base-image
     depends_on:
       - anthropic-proxy
+      - brave-proxy
       - email-api
       - kroger-api
+    # docker-compose.yml is upstream's file, unchanged. Everything specific to this
+    # deployment lives here. !reset and !override replace upstream values instead of
+    # merging with them (Docker Compose 2.24 or newer).
+    #
+    # Keep .env out of the agent's environment; the values it needs are passed below.
+    env_file: !reset []
     entrypoint: ["/home/node/.openclaw/scripts/entrypoint-wrapper.sh"]
     command: ["node", "dist/index.js", "gateway", "--bind", "${OPENCLAW_GATEWAY_BIND:-lan}", "--port", "18789"]
-    ports:
+    # Loopback only: reach these from another device through an SSH tunnel or a tailnet proxy.
+    ports: !override
+      - "127.0.0.1:${OPENCLAW_GATEWAY_PORT:-18789}:18789"
+      - "127.0.0.1:${OPENCLAW_BRIDGE_PORT:-18790}:18790"
       - "127.0.0.1:${AGENT_PORT_1:-18081}:18081"
       - "127.0.0.1:${AGENT_PORT_2:-18082}:18082"
       - "127.0.0.1:${AGENT_PORT_3:-18083}:18083"
@@ -56,10 +87,17 @@ services:
       GH_TOKEN: ${GH_TOKEN}
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN}
-      BRAVE_API_KEY: ${BRAVE_API_KEY}
+      # Placeholder. brave-proxy injects the real key; see plugins.entries.brave.config.webSearch.baseUrl.
+      BRAVE_API_KEY: proxied-by-brave-proxy
       PATH: /home/node/.openclaw/bin:/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    # Same container paths as upstream, with :z for SELinux (Fedora host).
     volumes:
+      - ${OPENCLAW_CONFIG_DIR}:/home/node/.openclaw:z
+      - ${OPENCLAW_WORKSPACE_DIR}:/home/node/.openclaw/workspace:z
+      - ${OPENCLAW_AUTH_PROFILE_SECRET_DIR:-${HOME}/.openclaw-auth-profile-secrets}:/home/node/.config/openclaw:z
       - ./.ssh:/home/node/.ssh:z
+    # Upstream's recommended budget for draining work and closing databases on stop.
+    stop_grace_period: 340s
 
   chromium:
     # browserless v2. The Docker Hub image browserless/chrome stopped at Chrome 121 (February 2024).
@@ -75,9 +113,15 @@ services:
     restart: unless-stopped
 
   openclaw-cli:
+    image: *openclaw-image
+    env_file: !reset []
     environment:
       ANTHROPIC_API_KEY: ${DUMMY_ANTHROPIC_API_KEY}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+    volumes:
+      - ${OPENCLAW_CONFIG_DIR}:/home/node/.openclaw:z
+      - ${OPENCLAW_WORKSPACE_DIR}:/home/node/.openclaw/workspace:z
+      - ${OPENCLAW_AUTH_PROFILE_SECRET_DIR:-${HOME}/.openclaw-auth-profile-secrets}:/home/node/.config/openclaw:z
 
 volumes:
   proton-bridge-config:
