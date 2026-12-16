@@ -62,12 +62,16 @@ services:
       - ./.ssh:/home/node/.ssh:z
 
   chromium:
-    image: browserless/chrome
+    # browserless v2. The Docker Hub image browserless/chrome stopped at Chrome 121 (February 2024).
+    image: ghcr.io/browserless/chromium:latest
     ports:
       # Loopback only: browserless has no token, and the gateway reaches it at chromium:3000.
       - "127.0.0.1:18800:3000"
     environment:
       CONNECTION_TIMEOUT: 600000
+      # Address browserless advertises for the debugger websocket. Without it the
+      # answer is ws://0.0.0.0:3000, which the gateway cannot use.
+      EXTERNAL: http://chromium:3000
     restart: unless-stopped
 
   openclaw-cli:
