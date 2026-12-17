@@ -12,7 +12,7 @@ This repository holds the deployment files for Slime, a personal assistant built
 ## Custom Skills (Slime)
 
 - Custom skills live in `skills/`.
-- **Always track skill changes via PR** — when creating or editing a skill locally, open a PR to `kocopelly/open-slime` so the work is git-tracked and reviewable.
-- Skills developed locally (`~/.openclaw/skills/` or `workspace/skills/`) are working copies; the repo is the source of truth.
-- On merge + pull, local skills get updated from the repo.
+- Slime's working copies live in its workspace (`workspace/skills/`) and can be ahead of this repository.
+- **Slime does not open PRs against this repository for now.** KJ paused that workflow on 2026-12-17 until a new one is defined.
+- Changes to this repository still go through a PR, because `main` is protected.
 - Current custom skills: `email` (Proton Mail via email-api sidecar), `thesession` (TheSession.org Irish music API), `kroger` (Kroger pickup cart via kroger-api sidecar).
