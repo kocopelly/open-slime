@@ -29,7 +29,7 @@ curl -s http://drive-api:3003/health
 curl -s -G http://drive-api:3003/find --data-urlencode 'name=Reimbursements'
 ```
 
-Returns `{items: [{id, name, isFolder, mimeType, size, modifiedTime, parents, link}]}`. It matches visible items whose name has a word that starts with the text. `Stack` finds `StackblitzReimbursements`; `Reimbursements` does not.
+Returns `{items: [{id, name, isFolder, mimeType, size, modifiedTime, parents, link}]}`. It matches visible items whose name contains the text, ignoring case. Google's own search can lag for a newly shared item, so the sidecar also checks the 200 most recent items.
 
 If a folder KJ names is not found, it is not shared with your account. Ask him to share it with the `email` address from `/health`, as Editor.
 

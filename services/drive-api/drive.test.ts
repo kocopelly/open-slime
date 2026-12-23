@@ -191,9 +191,29 @@ describe("Drive operations", () => {
   it("escapes quotes in a search so a name cannot change the query", async () => {
     const { net, client } = signedIn({ "/files": () => ({ json: { files: [] } }) });
     await client.find("x' or name contains '");
-    const q = new URL((net.calls.at(-1) as Call).url).searchParams.get("q");
-    expect(q).toBe("name contains 'x\\' or name contains \\'' and trashed = false");
+    const queries = net.calls.map((call) => new URL(call.url).searchParams.get("q"));
+    expect(queries).toContain("name contains 'x\\' or name contains \\'' and trashed = false");
     expect(escapeQuery("a\\b'c")).toBe("a\\\\b\\'c");
+  });
+
+  it("finds a newly shared item that Google's search does not return yet", async () => {
+    const shared = { id: "folder-shared-1", name: "StackblitzReimbursements", mimeType: "application/vnd.google-apps.folder" };
+    const other = { id: "file-other-001", name: "Org Chart.pdf", mimeType: "application/pdf" };
+    const { client } = signedIn({
+      "/files": (call) => {
+        const q = new URL(call.url).searchParams.get("q") ?? "";
+        // The search index knows nothing; the plain listing has both items.
+        return { json: { files: q.startsWith("name contains") ? [] : [other, shared] } };
+      },
+    });
+    expect((await client.find("reimbursements")).map((item) => item.name)).toEqual(["StackblitzReimbursements"]);
+    expect(await client.find("budget")).toEqual([]);
+  });
+
+  it("returns an item once when both the search and the listing have it", async () => {
+    const shared = { id: "folder-shared-1", name: "Receipts", mimeType: "application/vnd.google-apps.folder" };
+    const { client } = signedIn({ "/files": () => ({ json: { files: [shared] } }) });
+    expect(await client.find("Receipts")).toHaveLength(1);
   });
 
   it("passes Google's error reason and message through", async () => {

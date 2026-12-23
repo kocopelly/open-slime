@@ -12,6 +12,7 @@ const API_BASE = "https://www.googleapis.com/drive/v3";
 const UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
 const ITEM_FIELDS = "id,name,mimeType,size,modifiedTime,parents,webViewLink";
 const EXPIRY_MARGIN_MS = 60_000;
+const FIND_LIMIT = 25;
 
 export type Item = {
   id: string;
@@ -317,12 +318,12 @@ export class DriveClient {
     }
   }
 
-  private async query(q: string, pageSize: number): Promise<Item[]> {
+  private async query(q: string, pageSize: number, orderBy = "folder,name"): Promise<Item[]> {
     const url = new URL(`${API_BASE}/files`);
     url.search = new URLSearchParams({
       q,
       pageSize: String(pageSize),
-      orderBy: "folder,name",
+      orderBy,
       fields: `files(${ITEM_FIELDS})`,
       supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
@@ -332,9 +333,25 @@ export class DriveClient {
     return files.map(mapItem).filter((item): item is Item => item !== null);
   }
 
-  /** Files and folders whose name contains `name`, among everything the account can see. */
-  find(name: string): Promise<Item[]> {
-    return this.query(`name contains '${escapeQuery(name)}' and trashed = false`, 25);
+  /**
+   * Files and folders whose name contains `name`, among everything the account can see.
+   *
+   * Google's search index matches only the beginning of words, and it can take
+   * a while to include a newly shared item. The most recent items are therefore
+   * also listed without a search and matched here.
+   */
+  async find(name: string): Promise<Item[]> {
+    const [indexed, recent] = await Promise.all([
+      this.query(`name contains '${escapeQuery(name)}' and trashed = false`, FIND_LIMIT),
+      this.query("trashed = false", 200, "recency desc"),
+    ]);
+    const needle = name.toLowerCase();
+    const found = new Map<string, Item>();
+    for (const item of indexed) found.set(item.id, item);
+    for (const item of recent) {
+      if (item.name.toLowerCase().includes(needle)) found.set(item.id, item);
+    }
+    return [...found.values()].slice(0, FIND_LIMIT);
   }
 
   list(folderId: string): Promise<Item[]> {
