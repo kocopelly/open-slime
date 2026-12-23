@@ -101,6 +101,8 @@ USER.md
 !.agent/workflows/
 /local/
 package-lock.json
+# The email sidecar builds with `npm ci`, which needs its lockfile.
+!services/email-api/package-lock.json
 .claude/
 .agents/
 .agents

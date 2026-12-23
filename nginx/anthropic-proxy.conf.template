@@ -1,6 +1,10 @@
 server {
     listen 8080;
 
+    # nginx rejects request bodies over 1 MB by default. Requests that carry a PDF,
+    # an image or a long conversation are larger. The API enforces its own limit.
+    client_max_body_size 64m;
+
     location / {
         proxy_pass https://api.anthropic.com;
         proxy_ssl_server_name on;

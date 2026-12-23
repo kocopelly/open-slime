@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { ImapFlow } from "imapflow";
 import { createTransport } from "nodemailer";
 import { simpleParser } from "mailparser";
+import { parseUid, pickPdfAttachment } from "./attachments.ts";
 
 const app = new Hono();
 
@@ -206,7 +207,9 @@ app.get("/email/:uid", async (c) => {
         subject: parsed.subject,
         date: parsed.date,
         body: parsed.text ?? parsed.html ?? "",
-        attachments: parsed.attachments.map((a) => ({
+        // `index` is the position to pass to /email/:uid/attachment/:index.
+        attachments: parsed.attachments.map((a, index) => ({
+          index,
           filename: a.filename,
           size: a.size,
           contentType: a.contentType,
@@ -217,6 +220,48 @@ app.get("/email/:uid", async (c) => {
     }
   });
   return c.json(email);
+});
+
+// Download one PDF attachment, selected by its position in the email.
+// The sender's filename is never used: the caller picks the name to save under.
+app.get("/email/:uid/attachment/:index", async (c) => {
+  const uid = parseUid(c.req.param("uid"));
+  if (uid === null) {
+    return c.json({ error: "uid must be a positive number" }, 400);
+  }
+  const folder = c.req.query("folder") ?? "INBOX";
+
+  const attachments = await withImap(async (client) => {
+    const lock = await client.getMailboxLock(folder);
+    try {
+      const msg = await client.fetchOne(
+        String(uid),
+        { uid: true, source: true },
+        { uid: true }
+      );
+      if (!msg || !msg.source) return null;
+      return (await simpleParser(msg.source)).attachments;
+    } finally {
+      lock.release();
+    }
+  });
+  if (attachments === null) {
+    return c.json({ error: `no email with uid ${uid} in ${folder}` }, 404);
+  }
+
+  const picked = pickPdfAttachment(attachments, c.req.param("index"));
+  if (!picked.ok) {
+    return c.json({ error: picked.error }, picked.status);
+  }
+  return new Response(picked.content, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Length": String(picked.content.length),
+      "Content-Disposition": `attachment; filename="email-${uid}-attachment-${Number(c.req.param("index"))}.pdf"`,
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 });
 
 // Mark email(s) as read

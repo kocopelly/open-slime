@@ -2,6 +2,9 @@
   "name": "email-api",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --import tsx/esm --test attachments.test.ts"
+  },
   "dependencies": {
     "@hono/node-server": "^1",
     "hono": "^4",
