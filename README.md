@@ -13,6 +13,7 @@ This repository does not contain OpenClaw's source. The gateway runs the image t
 | `services/gateway-image/` | Image layer: the published OpenClaw image plus command-line tools. |
 | `services/email-api/` | Sidecar that holds the mailbox credentials and exposes a small HTTP API. |
 | `services/kroger-api/` | Sidecar that holds the Kroger credentials. It can search and add to a cart. |
+| `services/drive-api/` | Sidecar that holds the bot's Google login. It can upload to Google Drive and organize files. |
 | `nginx/` | Proxies that hold the Anthropic and Brave keys. |
 | `skills/` | Custom skills for the agent. |
 | `oc` | Helper for common compose commands. |
@@ -21,7 +22,7 @@ This repository does not contain OpenClaw's source. The gateway runs the image t
 
 Secrets live in git-ignored env files next to the compose files. `.env.example` lists the variable names.
 
-The gateway container never receives the Anthropic or Brave keys. It sends placeholders, and the proxies in `nginx/` insert the real keys. Credentials for mail and Kroger stay inside their sidecars.
+The gateway container never receives the Anthropic or Brave keys. It sends placeholders, and the proxies in `nginx/` insert the real keys. Credentials for mail, Kroger and Google Drive stay inside their sidecars.
 
 ## Run
 
