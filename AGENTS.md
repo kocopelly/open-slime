@@ -7,7 +7,7 @@ This repository holds the deployment files for Slime, a personal assistant built
 - **`docker-compose.yml` is upstream's file** for the pinned OpenClaw version. Do not edit it. Put every change in `docker-compose.override.yml`.
 - **Key replacement.** Third-party credentials belong in a proxy or sidecar container, not in the gateway. The gateway gets placeholders.
 - **Checking a change:** run `docker compose config --quiet`. Applying a change needs Docker access on the host: `docker compose up -d --build <service>`.
-- **Sidecars** are TypeScript run with `tsx`. `services/kroger-api` has tests: run `npm test` and `npm run typecheck` in that directory. `services/email-api` has tests for its attachment checks: run `npm test` there.
+- **Sidecars** are TypeScript run with `tsx`. `services/kroger-api` and `services/drive-api` have tests: run `npm test` and `npm run typecheck` in each directory. `services/email-api` has tests for its attachment checks: run `npm test` there.
 
 ## Custom Skills (Slime)
 

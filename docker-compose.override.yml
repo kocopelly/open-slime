@@ -54,6 +54,17 @@ services:
       - "3002"
     restart: unless-stopped
 
+  # Google Drive uploads as the bot's own Google account. The OAuth client secret
+  # and the login token stay in this container; the gateway only sees its HTTP API.
+  drive-api:
+    build: ./services/drive-api
+    env_file: .env.drive
+    volumes:
+      - drive-tokens:/data
+    expose:
+      - "3003"
+    restart: unless-stopped
+
   openclaw-gateway:
     image: *openclaw-image
     build: !override
@@ -63,6 +74,7 @@ services:
     depends_on:
       - anthropic-proxy
       - brave-proxy
+      - drive-api
       - email-api
       - kroger-api
     # docker-compose.yml is upstream's file, unchanged. Everything specific to this
@@ -128,3 +140,4 @@ volumes:
   proton-bridge-pass:
   proton-bridge-cache:
   kroger-tokens:
+  drive-tokens:
